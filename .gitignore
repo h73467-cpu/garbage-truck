@@ -1,5 +1,15 @@
 # 預設全部不上傳，只放行公開網頁需要的檔案（避免私人地點、測試記錄外流）
 /*
 !/.gitignore
+!/.nojekyll
 !/README.md
 !/.github/
+!/index.html
+!/app.css
+!/app.js
+!/core.js
+!/sw.js
+!/manifest.json
+!/icons/
+!/data/
+!/scripts/
