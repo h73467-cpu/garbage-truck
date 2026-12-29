@@ -20,6 +20,14 @@ const URL_ = "https://newdatacenter.taichung.gov.tw/api/v1/no-auth/resource.down
   }
   const file = DATA + "xitun.json", old = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
   if (JSON.stringify(old.points) === JSON.stringify(points)) return console.log("班表沒有變動");
+  // 自動上傳前的檢查：和上一版差太多就不更新，留給人看（確定沒問題時加 FORCE=1 執行）
+  if (old.points && !process.env.FORCE) {
+    const ids = new Set(points.map((p) => p.id)), gone = old.points.filter((p) => !ids.has(p.id)).length;
+    const runs = (a) => a.reduce((s, p) => s + p.t.filter(Boolean).length, 0), was = runs(old.points), now = runs(points);
+    if (gone > old.points.length * 0.1) throw new Error("少了 " + gone + " 個收運點，變動太大，不更新");
+    if (now < was * 0.9) throw new Error("每週收運次數從 " + was + " 變成 " + now + "，變動太大，不更新");
+    if (points.some((p) => p.t.some((t) => t && !/^\d{1,2}:?\d{2}$/.test(t)))) throw new Error("時間格式和以前不同，不更新");
+  }
   const built = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
   fs.writeFileSync(file, JSON.stringify({ built, points }));
   console.log("已更新", points.length, "個收運點，有座標", points.filter((p) => p.x).length, "，", Math.round(fs.statSync(file).size / 1024), "KB");
