@@ -1,6 +1,6 @@
 // 垃圾車提醒：畫面。判斷邏輯在 core.js
 "use strict";
-const APP_VERSION = "2026-12-29.2"; // 發新版時和 sw.js 的 VERSION 一起改
+const APP_VERSION = "2026-12-29.3"; // 發新版時和 sw.js 的 VERSION 一起改
 const CARS_URL = "https://newdatacenter.taichung.gov.tw/api/v1/no-auth/resource.download?rid=c923ad20-2ec6-43b9-b3ab-54527e99f7bc";
 const $view = document.getElementById("view"), $bars = document.getElementById("bars");
 
@@ -47,7 +47,15 @@ function place() { // 目前選的地點；班表更新後用代號重新找
 function hero(cls, ...kids) { return h("section", { class: "hero " + cls }, ...kids); }
 function timeBlock(min) { const c = GT.clock(min); return [h("div", { class: "ap" }, c.ap), h("div", { class: "time" }, c.t)]; }
 const lateText = (n) => (n >= 3 ? `車子目前晚約 ${Math.round(n)} 分鐘` : n <= -3 ? `車子目前早約 ${Math.round(-n)} 分鐘` : "車子目前準時");
-const seenText = (r) => (r.loc ? `${Math.max(1, Math.round(r.age))} 分鐘前在：${r.loc}` : "");
+// 市府每 5 分鐘才回報一次，所以只分 15、10、5 分鐘和「快到了」，不逐分倒數
+const roughMin = (m) => (m > 12.5 ? 15 : m > 7.5 ? 10 : m > 2.5 ? 5 : 0);
+function roadPic(more) { // 車子離收運點還有幾分鐘的圖；車子位置是推算的
+  const left = Math.min(15, Math.max(0, more)), n = roughMin(more);
+  return h("div", { class: "road", role: "img", "aria-label": n ? `車子大約 ${n} 分鐘後到` : "車子快到您這裡了" },
+    h("div", { class: "line" }, h("span", { class: "done", style: `width:${(15 - left) / 15 * 100}%` }), [0, 1, 2].map((i) => h("i", { style: `left:${i * 100 / 3}%` })), h("span", { class: "home" }), h("span", { class: "truck", style: `left:${(15 - left) / 15 * 100}%` })),
+    h("div", { class: "ticks" }, ["15分", "10分", "5分", "您這裡"].map((t, i) => h("span", { style: `left:${i * 100 / 3}%` }, t))));
+}
+const LEADS = [5, 10, 15], lead = () => (LEADS.includes(store.get("lead", 10)) ? store.get("lead", 10) : 10);
 function planText(d) {
   if (d.kind === "unknown") return "還沒公布";
   if (d.kind === "stop") return "不收垃圾";
@@ -60,10 +68,14 @@ function goHero(plan, r) {
   const where = h("div", { class: "where" }, plan.where), shift = plan.kind === "shift";
   const recycle = h("div", { class: "state" }, plan.recycle ? "今天也收回收" : "今天不收回收");
   switch (r.s) {
-    case "here": return hero("go", h("div", { class: "say" }, "車子到了"), h("div", { class: "say" }, "請趕快下樓"), where, h("div", { class: "state" }, seenText(r)));
-    case "near": return hero("go", h("div", { class: "say" }, "車子快到了"), h("div", { class: "say" }, "請準備下樓"), where, h("div", { class: "state" }, seenText(r)));
+    case "here": return hero("go hurry", h("div", { class: "say" }, "車子到了"), h("div", { class: "say sub" }, "請趕快下樓"), roadPic(0), where);
+    case "near": {
+      const n = roughMin(r.more);
+      return hero(n > 5 ? "go" : "go hurry", h("div", { class: "say" }, n ? `約 ${n} 分鐘到` : "車子快到了"), h("div", { class: "say sub" }, n > 5 ? "可以慢慢準備" : "請現在下樓"), roadPic(r.more), where);
+    }
+    case "due": return hero("warn", h("div", { class: "say" }, "車子應該到了"), where, h("div", { class: "state" }, "沒看到車的話，可能剛過去，請再等幾分鐘看看"));
     case "lostnow": return hero("warn", h("div", { class: "say" }, "時間到了，請下樓等"), ...timeBlock(plan.min), where, h("div", { class: "state" }, "查不到車子位置，請照班表時間。車子常會晚 10 到 20 分鐘。"));
-    case "passed": return hero("off", h("div", { class: "say" }, "車子可能", h("br"), "已經過了"), where, h("div", { class: "state" }, seenText(r)));
+    case "passed": return hero("off", h("div", { class: "say" }, "車子可能", h("br"), "已經過了"), where);
     case "over": return hero("off", h("div", { class: "say" }, "今天應該收過了"), h("div", { class: "state" }, `${GT.clockText(plan.min)}　${plan.where}`));
   }
   const line = r.s === "coming" ? [h("div", { class: "state" }, lateText(r.late)), h("div", { class: "state" }, `大約 ${GT.clock(r.eta).t} 以後到`)]
@@ -79,13 +91,18 @@ function fixedHero(plan, r) {
   return hero("warn", h("div", { class: "say" }, `今天${plan.name}`), h("div", { class: "say" }, "改時間、改地點"), ...timeBlock(plan.min), h("div", { class: "state" }, `到 ${GT.clock(plan.end).t} 為止`), where);
 }
 
+let green = ""; // 已經變綠色的那一天＋地點：推算來回跳一兩分鐘時，不要又變回白色
 function current(pl) {
   const key = GT.tp(now()).key, plan = GT.dayPlan(key, pl, hol);
   let r = { s: "wait" };
-  if (plan.kind === "go") r = GT.track(now(), pl, plan, points, hist, known);
+  if (plan.kind === "go") {
+    const tag = key + pl.point.id;
+    r = GT.track(now(), pl, plan, points, hist, known, lead() + (green === tag ? 3 : 0));
+    if (!preview) green = r.s === "near" ? tag : r.s === "coming" ? "" : green;
+  }
   else if (plan.kind === "fixed") r = GT.trackFixed(now(), plan, hist);
   else if (plan.kind === "shift") r = { s: GT.tp(now()).min > plan.min + 60 ? "over" : "wait" };
-  if (preview && preview.demo) r = { s: preview.demo, loc: "前一條路（示範）", age: 2, late: 9, eta: plan.min + 9 };
+  if (preview && preview.demo) r = { s: preview.demo, more: preview.more, late: 9, eta: plan.min + 9 };
   return { key, plan, r };
 }
 
@@ -281,9 +298,16 @@ function settingsScreen() {
     h("button", { class: "btn", onclick: () => { store.set("big", !big); applyBig(); render(); } }, big ? "字改回一般大小" : "字再放大"),
     !standalone() && h("button", { class: "btn", onclick: () => go("install") }, "加到手機主畫面"),
     h("button", { class: "btn", onclick: () => go("spring") }, "看整個春節"),
+    h("h2", {}, "提前幾分鐘變綠色"),
+    h("p", { class: "soft" }, "走到收運點比較久的，請選 15 分鐘。"),
+    h("div", { class: "row" }, LEADS.map((n) => h("button", { class: "btn" + (n === lead() ? " main" : ""), "aria-pressed": String(n === lead()), onclick: () => { store.set("lead", n); green = ""; render(); } }, `${n} 分鐘`))),
+    h("p", { class: "soft small" }, "分鐘數是推算的，實際可能差幾分鐘。"),
     h("h2", {}, "試看其他情況"),
     h("p", { class: "soft" }, "只是看看畫面長怎樣，不會改到設定。"),
-    see("車子快到了", () => ({ now: demoNow(), demo: "near" })),
+    see("還有 10 分鐘", () => ({ now: demoNow(), demo: "near", more: 10 })),
+    see("還有 5 分鐘", () => ({ now: demoNow(), demo: "near", more: 5 })),
+    see("車子應該到了", () => ({ now: demoNow(), demo: "due", more: -2 })),
+    see("車子過了", () => ({ now: demoNow(), demo: "passed" })),
     see("元旦前一天", () => ({ now: at("2026-12-31", "10:00") })),
     see("2月1日，開始提醒春節", () => ({ now: at("2027-02-01", "10:00") })),
     see("大年初一早上", () => ({ now: ms("2027-02-06") })),
@@ -338,7 +362,7 @@ function carsText() {
   return t && Date.now() - carsOk < 90000 ? `${t} 已更新` : "正在更新車子位置…";
 }
 async function poll() {
-  if (polling || !wantCars() || Date.now() - carsAt < 40000) return;
+  if (polling || !wantCars() || Date.now() - carsAt < (green ? 25000 : 40000)) return;
   const me = polling = new AbortController();
   let rows = null;
   try { rows = await getJson(CARS_URL, 20000, me); } catch { /* 下面處理 */ }

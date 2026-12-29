@@ -88,7 +88,8 @@
   const STALE = 12 * MIN; // 正常每 5 分鐘一批，超過 12 分鐘就不可信
 
   // 平常日：hist = { 車號: [{ms, loc, x, y, v}…依時間排序] }
-  function track(now, place, plan, points, hist, knownCars) {
+  // lead：估計剩幾分鐘以內算「快到了」
+  function track(now, place, plan, points, hist, knownCars, lead = 10) {
     const n = tp(now), day0 = keyMs(n.key), run = runOf(place.point, n.wd, points);
     const ti = run.findIndex((q) => q.id === place.point.id), left = plan.min - n.min;
     const recent = (c) => (hist[c] || []).filter((o) => o.ms >= day0 && o.ms <= now + 2 * MIN);
@@ -111,12 +112,15 @@
     const head = obs[obs.length - 1];
     const seen = head && fresh ? { loc: lastWord(head.loc), age: Math.max(0, (now - head.ms) / MIN) } : {};
     if (f && !f.weak) {
-      const eta = plan.min + f.late, base = { late: f.late, eta, car, ...seen };
+      const eta = plan.min + f.late, more = eta - n.min, base = { late: f.late, eta, more, car, ...seen };
       if (f.i > ti) return { s: "passed", ...base };
-      if (f.i === ti) return n.min - f.min <= 7 ? { s: "here", ...base } : { s: "passed", ...base };
+      if (f.i === ti) { // 停車後 3 分鐘內算「到了」；班表排在這站停比較久的，最多等 7 分鐘
+        const stay = ti + 1 < run.length ? Math.min(7, Math.max(3, run[ti + 1].min - run[ti].min)) : 3;
+        return { s: n.min - f.min <= stay ? "here" : "passed", ...base };
+      }
       if (n.min > eta + 25) return { s: "over", ...base };
       if (!fresh) return { s: left <= 10 ? "lostnow" : "lost", ...base };
-      return { s: eta - n.min <= 10 ? "near" : "coming", ...base };
+      return { s: more <= -2 ? "due" : more <= lead ? "near" : "coming", ...base }; // due：照推算應該到了，但還沒收到新的回報
     }
     if (left > 10) return { s: "wait", ...seen };
     if (left < -30) return { s: "over" };
