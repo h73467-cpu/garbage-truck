@@ -1,6 +1,6 @@
 // 垃圾車提醒：畫面。判斷邏輯在 core.js
 "use strict";
-const APP_VERSION = "2026-12-29.1"; // 發新版時和 sw.js 的 VERSION 一起改
+const APP_VERSION = "2026-12-29.2"; // 發新版時和 sw.js 的 VERSION 一起改
 const CARS_URL = "https://newdatacenter.taichung.gov.tw/api/v1/no-auth/resource.download?rid=c923ad20-2ec6-43b9-b3ab-54527e99f7bc";
 const $view = document.getElementById("view"), $bars = document.getElementById("bars");
 
@@ -19,8 +19,8 @@ function h(tag, attrs, ...kids) {
   e.append(...kids.flat().filter((x) => x !== null && x !== undefined && x !== false));
   return e;
 }
-async function getJson(url, ms) {
-  const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
+async function getJson(url, ms, c = new AbortController()) {
+  const t = setTimeout(() => c.abort(), ms);
   try {
     const r = await fetch(url, { signal: c.signal });
     if (!r.ok) throw new Error("HTTP " + r.status);
@@ -30,7 +30,8 @@ async function getJson(url, ms) {
 
 // ---------- 狀態 ----------
 let points = [], hol = null, built = "", byId = new Map(), known = new Set();
-let screen = "main", hist = {}, carsAt = 0, carsFail = false, polling = false;
+let screen = "main", hist = {}, carsAt = 0, carsOk = 0, carsFail = false;
+let polling = null, eager = true; // polling：正在抓的那一次；eager：剛打開，第一次抓不到就馬上再試一次
 let preview = null; // 試看：{ now, demo }
 let here = null;    // 這次定位的結果，只放在記憶體，不儲存
 const now = () => (preview ? preview.now : Date.now());
@@ -133,7 +134,7 @@ function mainScreen() {
     (r.s === "passed" || r.s === "over") && plan.kind === "go" && laterBox(pl, key),
     tomorrowBox(pl, key),
     showSpring && h("button", { class: "btn main", onclick: () => go("spring") }, "春節時間不一樣，看整個春節"),
-    carsFail && !preview && h("p", { class: "soft small" }, "現在連不上車子位置的資料，會繼續自動再試。"),
+    wantCars() && h("p", { class: "soft small seen" }, carsText()),
     h("div", { class: "row" }, h("button", { class: "btn", onclick: () => go("places") }, "換地點"), h("button", { class: "btn", onclick: () => go("settings") }, "設定")),
   ];
 }
@@ -230,7 +231,7 @@ function choose(p) {
   const near = p.x ? hol.fixed.filter((f) => f.x).map((f) => ({ f, d: GT.dist(p.x, p.y, f.x, f.y) })).sort((a, b) => a.d - b.d)[0] : null;
   const old = store.get("recent", []).find((s) => s.id === p.id);
   save({ id: p.id, point: p, fixed: old ? old.fixed : near ? near.f.n : "" });
-  hist = {}; carsAt = 0; roadPick = ""; roadQ = "";
+  hist = {}; carsAt = carsOk = 0; roadPick = ""; roadQ = "";
   go(old ? "main" : "fixed", "new");
 }
 function save(s) {
@@ -331,21 +332,49 @@ function wantCars() {
   if (plan.kind === "fixed") return n.min > plan.min - 20 && n.min < plan.end + 5;
   return n.min > plan.min - 75 && n.min < plan.min + 45;
 }
+function carsText() {
+  const t = carsOk && GT.clockText(Math.floor(GT.tp(carsOk).min));
+  if (carsFail) return `現在連不上車子位置的資料，會繼續自動再試。${t ? `上次更新：${t}` : ""}`;
+  return t && Date.now() - carsOk < 90000 ? `${t} 已更新` : "正在更新車子位置…";
+}
 async function poll() {
   if (polling || !wantCars() || Date.now() - carsAt < 40000) return;
-  polling = true;
-  try {
-    const rows = await getJson(CARS_URL, 20000);
-    GT.merge(hist, rows, Date.now()); carsFail = false;
+  const me = polling = new AbortController();
+  let rows = null;
+  try { rows = await getJson(CARS_URL, 20000, me); } catch { /* 下面處理 */ }
+  if (polling !== me) return; // 重新打開時已經改抓新的，這次的不算
+  polling = null; carsAt = Date.now();
+  if (rows) {
+    GT.merge(hist, rows, Date.now()); carsFail = false; carsOk = Date.now();
     const p = place().point, keep = {}; // 只留附近的車，重新打開時還知道車子剛才在哪
     for (const [c, a] of Object.entries(hist)) { const o = a[a.length - 1]; if (c === p.c || !p.x || GT.dist(o.x, o.y, p.x, p.y) < 3000) keep[c] = a; }
     hist = keep; store.set("hist", hist);
-  } catch { carsFail = true; }
-  carsAt = Date.now(); polling = false;
+  } else if (eager) { carsAt = 0; setTimeout(poll, 3000); } // 手機剛醒來網路常慢一點，先不說連不上
+  else carsFail = true;
+  eager = false;
   if (screen === "main") render();
 }
 setInterval(() => { if (screen === "main" && !document.hidden) render(); poll(); }, 15000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { if (Date.now() - dataAt > 3600000) loadData(); render(); poll(); } });
+
+// ---------- 離開再回來（滑別的 App、關螢幕）：馬上更新 ----------
+let leftAt = 0;
+function comeBack() {
+  if (!hol) return;
+  const away = leftAt ? Date.now() - leftAt : 0; leftAt = 0;
+  // 離開超過 5 分鐘就回到今天的主畫面；剛選好地點、還沒選假日地點的除外
+  if (away > 300000 && store.get("place", null) && !(screen === "fixed" && arg === "new")) {
+    const moved = preview || screen !== "main";
+    preview = null; screen = "main"; roadPick = ""; roadQ = "";
+    if (moved) scrollTo(0, 0);
+  }
+  if (polling) { polling.abort(); polling = null; carsAt = 0; } // 上次抓到一半就離開，重新抓
+  if (carsFail) { carsFail = false; carsAt = 0; }
+  eager = true;
+  if (Date.now() - dataAt > 3600000) loadData().then(() => { if (screen === "main") render(); poll(); }).catch(() => {});
+  render(); poll();
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) leftAt = Date.now(); else comeBack(); });
+addEventListener("pageshow", (e) => { if (e.persisted) comeBack(); });
 
 // ---------- 啟動 ----------
 let dataAt = 0;
