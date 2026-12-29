@@ -30,7 +30,9 @@ a { color: var(--green); }
 .hero .state { font-size: 1.1rem; margin-top: .3rem; }
 .hero.go { background: var(--green); border-color: var(--green); color: #fff; }
 .hero.go .say { font-size: min(2.7rem, 13vw); }
-.hero.go.hurry { background: #053d20; border-color: #053d20; }
+.hero.go.hurry { background: #ff9a1f; border-color: #ff9a1f; color: var(--ink); }
+.hurry .road .line { background: rgba(255,255,255,.65); }
+.hurry .road .line .done { background: var(--ink); }
 .hero.go .say.sub { font-size: min(2.1rem, 10.5vw); }
 /* 車子還有多遠的圖 */
 .road { width: 100%; max-width: 24rem; padding: 2.4rem 1.7rem 0; margin: .3rem 0 .5rem; }

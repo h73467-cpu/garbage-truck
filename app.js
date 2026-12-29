@@ -1,6 +1,6 @@
 // 垃圾車提醒：畫面。判斷邏輯在 core.js
 "use strict";
-const APP_VERSION = "2026-12-29.3"; // 發新版時和 sw.js 的 VERSION 一起改
+const APP_VERSION = "2026-12-29.4"; // 發新版時和 sw.js 的 VERSION 一起改
 const CARS_URL = "https://newdatacenter.taichung.gov.tw/api/v1/no-auth/resource.download?rid=c923ad20-2ec6-43b9-b3ab-54527e99f7bc";
 const $view = document.getElementById("view"), $bars = document.getElementById("bars");
 
@@ -298,8 +298,8 @@ function settingsScreen() {
     h("button", { class: "btn", onclick: () => { store.set("big", !big); applyBig(); render(); } }, big ? "字改回一般大小" : "字再放大"),
     !standalone() && h("button", { class: "btn", onclick: () => go("install") }, "加到手機主畫面"),
     h("button", { class: "btn", onclick: () => go("spring") }, "看整個春節"),
-    h("h2", {}, "提前幾分鐘變綠色"),
-    h("p", { class: "soft" }, "走到收運點比較久的，請選 15 分鐘。"),
+    h("h2", {}, "提前幾分鐘提醒"),
+    h("p", { class: "soft" }, "走到收運點比較久的，請選 15 分鐘。綠色是還有時間，橘色是請現在下樓。"),
     h("div", { class: "row" }, LEADS.map((n) => h("button", { class: "btn" + (n === lead() ? " main" : ""), "aria-pressed": String(n === lead()), onclick: () => { store.set("lead", n); green = ""; render(); } }, `${n} 分鐘`))),
     h("p", { class: "soft small" }, "分鐘數是推算的，實際可能差幾分鐘。"),
     h("h2", {}, "試看其他情況"),

@@ -1,5 +1,5 @@
 // 每次發新版都要改 VERSION（app.js 的 APP_VERSION 一起改），手機才會跳出「有新版本」
-const VERSION = "2026-12-29.3";
+const VERSION = "2026-12-29.4";
 const CACHE = "gt-shell-" + VERSION, DATA = "gt-data";
 const SHELL = ["./", "index.html", "app.css", "core.js", "app.js", "manifest.json", "icons/icon-180.png", "icons/icon-192.png", "icons/favicon-32.png"];
 
