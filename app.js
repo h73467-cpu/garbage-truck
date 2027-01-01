@@ -1,6 +1,6 @@
 // 垃圾車提醒：畫面。判斷邏輯在 core.js
 "use strict";
-const APP_VERSION = "2027-01-01.2"; // 發新版時和 sw.js 的 VERSION 一起改
+const APP_VERSION = "2027-01-01.3"; // 發新版時和 sw.js 的 VERSION 一起改
 const CARS_URL = "https://newdatacenter.taichung.gov.tw/api/v1/no-auth/resource.download?rid=c923ad20-2ec6-43b9-b3ab-54527e99f7bc";
 const $view = document.getElementById("view"), $bars = document.getElementById("bars");
 
@@ -201,12 +201,13 @@ const backBtn = (to) => h("button", { class: "back", onclick: () => go(to) }, "�
 
 function startScreen() {
   return [
+    linkMsg && h("div", { class: "box warn" }, linkMsg),
     h("h1", {}, "您平常在哪裡倒垃圾？"),
     h("p", { class: "soft" }, "選一次就好，之後打開就看到幾點、在哪裡。臺中市 29 區都可以找。"),
     h("button", { class: "btn main", onclick: locate }, "找我附近的收運點"),
     h("button", { class: "btn", onclick: openRoads }, "用路名找"),
     h("p", { class: "soft small" }, "只在您按下「找我附近」時定位一次。位置只在手機裡計算，不會傳出去，也不會存起來。"),
-    !standalone() && h("div", { class: "box" }, h("p", {}, "想放在手機主畫面嗎？請先加到主畫面，再從主畫面打開來選地點。"), h("button", { class: "back", onclick: () => go("install") }, "看怎麼加 ›")),
+    !standalone() && h("div", { class: "box" }, h("p", {}, "想放在手機主畫面嗎？"), h("button", { class: "back", onclick: () => go("install") }, "看怎麼加 ›")),
   ];
 }
 function placesScreen() {
@@ -216,6 +217,7 @@ function placesScreen() {
     h("p", { class: "soft" }, "用過的地點會留在這裡，按一下就換過去。"),
     h("div", { class: "list" }, list.map((s) => h("button", { class: "item" + (cur && s.id === cur.id ? " on" : ""), onclick: () => { store.set("place", s); resetCars(); go("main"); syncArea(); } },
       h("span", { class: "t" }, s.point.n), h("span", { class: "s" }, `${s.a || HOME}　${usual(byId.get(s.id) || s.point)}${cur && s.id === cur.id ? "　現在用這個" : ""}`)))),
+    h("button", { class: "btn", onclick: () => go("share") }, "把現在這個地點傳給家人"),
     h("h2", {}, "找新的地點"),
     h("button", { class: "btn main", onclick: locate }, "找我附近的收運點"),
     h("button", { class: "btn", onclick: openRoads }, "用路名找"),
@@ -362,6 +364,7 @@ function settingsScreen() {
     backBtn("main"), h("h1", {}, "設定"),
     h("button", { class: "btn", onclick: () => { store.set("big", !big); applyBig(); render(); } }, big ? "字改回一般大小" : "字再放大"),
     !standalone() && h("button", { class: "btn", onclick: () => go("install") }, "加到手機主畫面"),
+    h("button", { class: "btn", onclick: () => go("share") }, "把地點傳給家人"),
     h("button", { class: "btn", onclick: () => go("spring") }, "看整個春節"),
     h("h2", {}, "提前幾分鐘提醒"),
     h("p", { class: "soft" }, "走到收運點比較久的，請選 15 分鐘。綠色是還有時間，橘色是請現在下樓。"),
@@ -385,22 +388,118 @@ function settingsScreen() {
 }
 const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 let installEvent = null;
-addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvent = e; if (screen === "install") render(); });
-function installScreen() {
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const a = [h("h2", {}, "iPhone"), h("ol", {}, h("li", {}, "用 Safari 打開這個網頁"), h("li", {}, "按「分享」（方框加向上箭頭）"), h("li", {}, "往下滑，按「加入主畫面」"), h("li", {}, "右上角按「加入」"))];
-  const b = [h("h2", {}, "Android"), installEvent && h("button", { class: "btn main", onclick: () => { installEvent.prompt(); installEvent = null; } }, "立即安裝"), h("ol", {}, h("li", {}, "用 Chrome 打開這個網頁"), h("li", {}, "按右上角的三個點"), h("li", {}, "按「加到主畫面」或「安裝應用程式」"))];
-  return [backBtn(store.get("place", null) ? "settings" : "start"), h("h1", {}, "加到手機主畫面"), h("p", {}, "加好以後，從主畫面的「垃圾車」圖示打開。iPhone 從主畫面第一次打開時，要再選一次地點。"), ...(ios ? [...a, ...b] : [...b, ...a]),
-    h("p", { class: "soft" }, "如果是從 LINE 點開的，請先選「用預設瀏覽器開啟」。")];
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvent = e; if (["install", "welcome"].includes(screen)) render(); });
+addEventListener("appinstalled", () => { installEvent = null; installed = true; if (["install", "welcome"].includes(screen)) render(); });
+let installed = false;
+const UA = navigator.userAgent;
+const isIos = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1), isAndroid = /Android/.test(UA), inLine = /\bLine\//i.test(UA);
+// iPhone 不放 manifest：這樣「加入主畫面」記住的是現在的網址，選好的地點（網址 # 後面）才帶得過去
+if (!isIos) document.head.append(h("link", { rel: "manifest", href: "manifest.json" }));
+
+// 步驟圖：自己畫的簡圖，標出要按哪裡
+function pic(label, body) {
+  const d = document.createElement("div"); d.className = "pic"; d.setAttribute("role", "img"); d.setAttribute("aria-label", label);
+  d.innerHTML = `<svg viewBox="0 0 300 84" aria-hidden="true">${body}</svg>`; return d; // body 都是下面寫死的圖，沒有外來文字
+}
+const RING = (x, y, w, t) => `<rect x="${x}" y="${y}" width="${w}" height="${t}" rx="12" fill="none" stroke="#e0531f" stroke-width="5"/>`;
+const PHONE = '<rect x="2" y="2" width="296" height="80" rx="12" fill="#fff" stroke="#cfd3c8" stroke-width="2"/>';
+const T = (x, y, t, more = "") => `<text x="${x}" y="${y}" font-size="20" font-weight="700" fill="#18251e" ${more}>${t}</text>`;
+const PICS = {
+  share: () => pic("分享按鈕：方框加向上箭頭", PHONE + '<g fill="none" stroke="#1769d1" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M141 36h-7v28h32V36h-7M150 52V18M141 26l9-9 9 9"/></g><g fill="none" stroke="#b9c0b6" stroke-width="4" stroke-linecap="round"><path d="M44 30 34 42l10 12M256 30l10 12-10 12"/></g>' + RING(118, 8, 64, 68)),
+  add: () => pic("選單裡的「加入主畫面」", PHONE + T(28, 49, "加入主畫面") + '<g fill="none" stroke="#18251e" stroke-width="3.5" stroke-linecap="round"><rect x="244" y="28" width="28" height="28" rx="7"/><path d="M258 35v14M251 42h14"/></g>' + RING(12, 14, 276, 56)),
+  ok: () => pic("右上角的「加入」", PHONE + T(20, 49, "取消", 'style="fill:#8a938c"') + T(150, 49, "垃圾車", 'text-anchor="middle"') + T(236, 49, "加入", 'style="fill:#1769d1"') + RING(224, 18, 64, 48)),
+  dots: () => pic("右上角的三個點", PHONE + '<rect x="18" y="26" width="220" height="32" rx="16" fill="#eceee8"/><g fill="#18251e"><circle cx="266" cy="30" r="4"/><circle cx="266" cy="42" r="4"/><circle cx="266" cy="54" r="4"/></g>' + RING(246, 12, 40, 60)),
+  add2: () => pic("選單裡的「加到主畫面」", PHONE + T(28, 49, "加到主畫面") + RING(12, 14, 276, 56)),
+};
+const step = (n, text, p) => h("li", { class: "step" }, h("b", {}, `${n}　${text}`), PICS[p]());
+const iosSteps = () => [h("ol", { class: "steps" }, step(1, "按這個「分享」", "share"), step(2, "往下滑，按「加入主畫面」", "add"), step(3, "按右上角的「加入」", "ok")),
+  h("p", { class: "soft" }, "找不到「分享」的話，先按畫面上的「⋯」。請用 Safari 打開這個網頁。")];
+const androidSteps = () => (installEvent
+  ? [h("button", { class: "btn main huge", onclick: () => { const e = installEvent; installEvent = null; e.prompt(); render(); } }, "立即安裝"), h("p", { class: "soft" }, "手機會再問一次，請按「安裝」。")]
+  : [h("ol", { class: "steps" }, step(1, "按右上角的三個點", "dots"), step(2, "按「加到主畫面」或「安裝」", "add2")), h("p", { class: "soft" }, "請用 Chrome 打開這個網頁。")]);
+function installBody() {
+  if (installed) return [h("div", { class: "box" }, h("b", {}, "放好了"), h("p", {}, "以後從主畫面的「垃圾車」圖示打開。"))];
+  if (inLine) return [h("p", {}, "現在是在 LINE 裡面，要先換到手機的瀏覽器才能放。"), h("a", { class: "btn main", href: shareUrl() }, "用瀏覽器打開")];
+  return isIos ? iosSteps() : androidSteps();
+}
+function installScreen() { // 手機只列自己的做法；電腦兩種都列
+  const pc = !isIos && !isAndroid;
+  return [backBtn(store.get("place", null) ? "settings" : "start"), h("h1", {}, "放到手機主畫面"), pc && h("h2", {}, "Android 手機"), ...installBody(), ...(pc ? [h("h2", {}, "iPhone"), ...iosSteps()] : [])];
+}
+// 手機第一次打開：先請他放到主畫面
+const wantWelcome = () => (isIos || isAndroid) && !standalone() && !store.get("skipInstall", false);
+function welcomeScreen() {
+  const s = store.get("place", null);
+  return [
+    s && h("div", { class: "box" }, h("p", {}, "已經幫您選好地點"), h("b", {}, s.point.n), h("p", {}, usual(s.point))),
+    h("h1", {}, "先放到手機主畫面"), h("p", { class: "soft" }, "放好以後，按一下「垃圾車」圖示就能打開。"),
+    ...installBody(),
+    h("button", { class: "btn", onclick: () => { store.set("skipInstall", true); go(store.get("place", null) ? "main" : "start"); } }, installed ? "繼續" : "先不要，直接用"),
+  ];
+}
+
+// ---------- 把選好的地點傳給家人 ----------
+// 網址 # 後面是「區.地點.假日地點」的短代號，不會送到伺服器，裡面也沒有住址
+function code(t) { let x = 0x811c9dc5; for (const c of new TextEncoder().encode(t)) x = Math.imul(x ^ c, 0x01000193); return (x >>> 0).toString(36); }
+function placeHash() {
+  const s = store.get("place", null); if (!s) return "";
+  return `#g=${areaOf(s.a || HOME).f}.${code(s.id)}${s.fixed ? "." + code(s.fixed) : ""}`;
+}
+// openExternalBrowser=1：在 LINE 裡點開時，直接用手機的瀏覽器打開，才能放到主畫面
+const shareUrl = () => `${location.origin}${location.pathname}?openExternalBrowser=1${placeHash()}`;
+async function shareScreenSend() {
+  const s = store.get("place", null), url = shareUrl(), text = `垃圾車提醒，已經選好地點：${s.point.n}`;
+  if (navigator.share) { try { await navigator.share({ title: "垃圾車提醒", text, url }); return; } catch (e) { if (e.name === "AbortError") return; } }
+  try { await navigator.clipboard.writeText(`${text}\n${url}`); go("share", "copied"); } catch { go("share", "manual"); }
+}
+function shareScreen(msg) {
+  const s = store.get("place", null);
+  return [backBtn("places"), h("h1", {}, "傳給家人"), h("p", { class: "soft" }, "家人點開連結，就已經選好這個地點，不用自己找。"),
+    h("div", { class: "box" }, h("b", {}, s.point.n), h("p", {}, `${s.a || HOME}　${usual(s.point)}`), s.fixed && h("p", { class: "soft" }, `國定假日：${s.fixed}`)),
+    h("p", { class: "soft" }, "不是這個地點的話，請先回上一頁換成家人的地點。"),
+    h("button", { class: "btn main", onclick: shareScreenSend }, "傳出連結（LINE 等）"),
+    msg === "copied" && h("div", { class: "box" }, h("b", {}, "連結已經複製"), h("p", {}, "請到 LINE 貼上，傳給家人。")),
+    msg === "manual" && h("div", { class: "box warn" }, h("p", {}, "請長按下面的網址複製："), h("p", { class: "url" }, shareUrl()))];
+}
+let offered = null; // 連結帶來、和目前不同的地點
+async function readLink() { // 打開家人傳的連結，或從 iPhone 主畫面圖示第一次打開
+  const m = location.hash.match(/^#g=([a-z]+)\.([0-9a-z]+)(?:\.([0-9a-z]+))?$/); if (!m) return;
+  const cur = store.get("place", null);
+  if (standalone() && cur) return; // 主畫面圖示每次都帶同一個網址，已經選過就照手機裡的
+  if (cur && placeHash() === location.hash) return;
+  const ar = areas.find((x) => x.f === m[1]); let p = null;
+  try { p = ar && (await getArea(ar.a)).points.find((q) => code(q.id) === m[2]); } catch { linkMsg = "現在讀不到連結裡的地點，請確認有連上網路，再點一次連結。"; return; }
+  if (!p) { linkMsg = "連結裡的地點已經沒有了，可能是班表改了。請重新選一次。"; return; }
+  const { a, ...point } = p, f = m[3] && (fixedOf(a) || []).find((q) => code(q.n) === m[3]);
+  const s = { id: p.id, a, point, fixed: f ? f.n : "" };
+  if (cur && cur.id === s.id && cur.fixed === s.fixed) return;
+  if (cur) { offered = s; screen = "offer"; return; }
+  save(s); useArea(); screen = wantWelcome() ? "welcome" : "main";
+}
+let linkMsg = "";
+function offerScreen() {
+  const s = offered, cur = store.get("place", null);
+  const done = (use) => { if (use) { save(s); resetCars(); useArea(); } offered = null; go(use && wantWelcome() ? "welcome" : "main"); };
+  return [h("h1", {}, "要換成這個地點嗎？"), h("div", { class: "box" }, h("p", {}, "連結裡的地點"), h("b", {}, s.point.n), h("p", {}, `${s.a}　${usual(s.point)}`)),
+    h("button", { class: "btn main", onclick: () => done(true) }, "換成這個"), h("button", { class: "btn", onclick: () => done(false) }, `不換，留著${cur.point.n}`)];
+}
+addEventListener("hashchange", () => { if (hol) readLink().then(() => { render(); poll(); }); });
+// 網址跟著目前的地點走：iPhone 加到主畫面時才帶得到；其他手機用完就清掉
+function syncHash() {
+  if (standalone() || offered) return;
+  const want = isIos ? placeHash() : "";
+  if (location.hash !== want && (want || location.hash.startsWith("#g="))) history.replaceState(null, "", location.pathname + location.search + want);
 }
 
 // ---------- 切換與重畫 ----------
-const SCREENS = { main: mainScreen, start: startScreen, places: placesScreen, locating: locatingScreen, nearby: nearbyScreen, areas: areasScreen, roads: roadsScreen, fixed: fixedScreen, spring: springScreen, settings: settingsScreen, install: installScreen };
+const SCREENS = { main: mainScreen, start: startScreen, places: placesScreen, locating: locatingScreen, nearby: nearbyScreen, areas: areasScreen, roads: roadsScreen, welcome: welcomeScreen, share: shareScreen, offer: offerScreen, fixed: fixedScreen, spring: springScreen, settings: settingsScreen, install: installScreen };
 let arg;
 function go(s, a) { if (s === "nearby") nearMore = false; screen = s; arg = a; render(); scrollTo(0, 0); poll(); }
 function render() {
   if (!hol) return;
-  if (!store.get("place", null) && ["main", "places", "fixed", "spring", "settings"].includes(screen)) screen = "start";
+  if (!store.get("place", null) && ["main", "places", "fixed", "spring", "settings", "share"].includes(screen)) screen = wantWelcome() && !linkMsg ? "welcome" : "start";
+  if (screen === "offer" && !offered) screen = "main";
+  syncHash();
   $view.replaceChildren(...SCREENS[screen](arg).filter(Boolean));
   drawBars();
 }
@@ -452,7 +551,7 @@ function comeBack() {
   if (!hol) return;
   const away = leftAt ? Date.now() - leftAt : 0; leftAt = 0;
   // 離開超過 5 分鐘就回到今天的主畫面；剛選好地點、還沒選假日地點的除外
-  if (away > 300000 && store.get("place", null) && !(screen === "fixed" && arg === "new")) {
+  if (away > 300000 && store.get("place", null) && !["offer", "welcome"].includes(screen) && !(screen === "fixed" && arg === "new")) {
     const moved = preview || screen !== "main";
     preview = null; screen = "main"; roadPick = ""; roadQ = "";
     if (moved) scrollTo(0, 0);
@@ -482,6 +581,7 @@ async function start() {
     return;
   }
   hist = GT.merge(store.get("hist", {}), [], Date.now());
+  await readLink();
   render(); poll();
 }
 if ("serviceWorker" in navigator) {
