@@ -68,6 +68,7 @@ a.btn { text-align: center; text-decoration: none; }
 .step { margin: 0; }
 .step b { font-size: 1.2rem; }
 .pic svg { display: block; width: 100%; max-width: 22rem; margin-top: .3rem; }
+.qr { display: block; width: 100%; max-width: 22rem; margin: 0 auto; padding: .6rem; background: #fff; border-radius: 1rem; image-rendering: pixelated; }
 .url { overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 
 /* 清單 */

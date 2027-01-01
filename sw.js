@@ -1,7 +1,7 @@
 // 每次發新版都要改 VERSION（app.js 的 APP_VERSION 一起改），手機才會跳出「有新版本」
-const VERSION = "2027-01-01.3";
+const VERSION = "2027-01-01.4";
 const CACHE = "gt-shell-" + VERSION, DATA = "gt-data";
-const SHELL = ["./", "index.html", "app.css", "core.js", "app.js", "manifest.json", "icons/icon-180.png", "icons/icon-192.png", "icons/favicon-32.png"];
+const SHELL = ["./", "index.html", "app.css", "core.js", "app.js", "manifest.json", "icons/icon-180.png", "icons/icon-192.png", "icons/favicon-32.png", "icons/qr.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))));

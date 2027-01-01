@@ -1,6 +1,6 @@
 // 垃圾車提醒：畫面。判斷邏輯在 core.js
 "use strict";
-const APP_VERSION = "2027-01-01.3"; // 發新版時和 sw.js 的 VERSION 一起改
+const APP_VERSION = "2027-01-01.4"; // 發新版時和 sw.js 的 VERSION 一起改
 const CARS_URL = "https://newdatacenter.taichung.gov.tw/api/v1/no-auth/resource.download?rid=c923ad20-2ec6-43b9-b3ab-54527e99f7bc";
 const $view = document.getElementById("view"), $bars = document.getElementById("bars");
 
@@ -364,6 +364,7 @@ function settingsScreen() {
     backBtn("main"), h("h1", {}, "設定"),
     h("button", { class: "btn", onclick: () => { store.set("big", !big); applyBig(); render(); } }, big ? "字改回一般大小" : "字再放大"),
     !standalone() && h("button", { class: "btn", onclick: () => go("install") }, "加到手機主畫面"),
+    h("button", { class: "btn", onclick: () => go("qr") }, "給別人掃碼（QR Code）"),
     h("button", { class: "btn", onclick: () => go("share") }, "把地點傳給家人"),
     h("button", { class: "btn", onclick: () => go("spring") }, "看整個春節"),
     h("h2", {}, "提前幾分鐘提醒"),
@@ -461,6 +462,12 @@ function shareScreen(msg) {
     msg === "copied" && h("div", { class: "box" }, h("b", {}, "連結已經複製"), h("p", {}, "請到 LINE 貼上，傳給家人。")),
     msg === "manual" && h("div", { class: "box warn" }, h("p", {}, "請長按下面的網址複製："), h("p", { class: "url" }, shareUrl()))];
 }
+// 給身邊的人掃：只有網址，不帶自己的地點（icons/qr.png 和海報同一個）
+function qrScreen() {
+  return [backBtn("settings"), h("h1", {}, "給別人掃碼"), h("p", { class: "soft" }, "請對方打開手機的「相機」，對準下面的方格圖，再按跳出的網址。"),
+    h("img", { class: "qr", src: "icons/qr.png", alt: "垃圾車提醒的 QR Code" }), h("p", { class: "url" }, "https://h73467-cpu.github.io/garbage-truck/"),
+    h("p", { class: "soft small" }, "對方要自己選收運點，看不到您的地點。")];
+}
 let offered = null; // 連結帶來、和目前不同的地點
 async function readLink() { // 打開家人傳的連結，或從 iPhone 主畫面圖示第一次打開
   const m = location.hash.match(/^#g=([a-z]+)\.([0-9a-z]+)(?:\.([0-9a-z]+))?$/); if (!m) return;
@@ -492,12 +499,12 @@ function syncHash() {
 }
 
 // ---------- 切換與重畫 ----------
-const SCREENS = { main: mainScreen, start: startScreen, places: placesScreen, locating: locatingScreen, nearby: nearbyScreen, areas: areasScreen, roads: roadsScreen, welcome: welcomeScreen, share: shareScreen, offer: offerScreen, fixed: fixedScreen, spring: springScreen, settings: settingsScreen, install: installScreen };
+const SCREENS = { main: mainScreen, start: startScreen, places: placesScreen, locating: locatingScreen, nearby: nearbyScreen, areas: areasScreen, roads: roadsScreen, welcome: welcomeScreen, share: shareScreen, qr: qrScreen, offer: offerScreen, fixed: fixedScreen, spring: springScreen, settings: settingsScreen, install: installScreen };
 let arg;
 function go(s, a) { if (s === "nearby") nearMore = false; screen = s; arg = a; render(); scrollTo(0, 0); poll(); }
 function render() {
   if (!hol) return;
-  if (!store.get("place", null) && ["main", "places", "fixed", "spring", "settings", "share"].includes(screen)) screen = wantWelcome() && !linkMsg ? "welcome" : "start";
+  if (!store.get("place", null) && ["main", "places", "fixed", "spring", "settings", "share", "qr"].includes(screen)) screen = wantWelcome() && !linkMsg ? "welcome" : "start";
   if (screen === "offer" && !offered) screen = "main";
   syncHash();
   $view.replaceChildren(...SCREENS[screen](arg).filter(Boolean));
