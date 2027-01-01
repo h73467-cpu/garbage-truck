@@ -1,6 +1,6 @@
 // 垃圾車提醒：畫面。判斷邏輯在 core.js
 "use strict";
-const APP_VERSION = "2027-01-01.1"; // 發新版時和 sw.js 的 VERSION 一起改
+const APP_VERSION = "2027-01-01.2"; // 發新版時和 sw.js 的 VERSION 一起改
 const CARS_URL = "https://newdatacenter.taichung.gov.tw/api/v1/no-auth/resource.download?rid=c923ad20-2ec6-43b9-b3ab-54527e99f7bc";
 const $view = document.getElementById("view"), $bars = document.getElementById("bars");
 
@@ -106,8 +106,9 @@ function goHero(plan, r) {
     : r.s === "lost" ? h("div", { class: "state" }, "查不到車子位置，請照班表時間下樓") : null;
   return hero(shift ? "warn" : "", h("div", { class: "say" }, shift ? `今天${plan.name}，改時間` : "今天有收垃圾"), ...timeBlock(plan.min), where, line || recycle, plan.note && h("div", { class: "state" }, plan.note));
 }
-// 和平區不在環保局的定點表裡，不知道假日收不收；其他區是還沒核對完
+// 和平區不在環保局的定點表裡，不知道假日收不收
 const noFixed = (a) => (a === "和平區" ? "收運可能不一樣" : "改時間、改地點");
+const areaNote = (a) => { const t = hol.areaNotes && hol.areaNotes[a]; return t && h("div", { class: "state" }, t); }; // 例：北屯區假日不收回收
 const official = () => h("a", { href: hol.src, target: "_blank", rel: "noopener" }, "看環保局公告");
 function fixedHero(plan, r) {
   const a = place().a;
@@ -117,7 +118,7 @@ function fixedHero(plan, r) {
   if (r.s === "over") return hero("off", h("div", { class: "say" }, "今天已經收過了"), h("div", { class: "state" }, `${plan.name}：${planText(plan)}`), where);
   if (r.s === "here") return hero("go", h("div", { class: "say" }, "車子到了"), h("div", { class: "say" }, "請趕快過去"), where, range);
   if (r.s === "soon") return hero("go", h("div", { class: "say" }, "時間快到了"), h("div", { class: "say" }, "請準備出門"), where, range);
-  return hero("warn", h("div", { class: "say" }, `今天${plan.name}`), h("div", { class: "say" }, "改時間、改地點"), ...timeBlock(plan.min), h("div", { class: "state" }, `到 ${GT.clock(plan.end).t} 為止`), where);
+  return hero("warn", h("div", { class: "say" }, `今天${plan.name}`), h("div", { class: "say" }, "改時間、改地點"), ...timeBlock(plan.min), h("div", { class: "state" }, `到 ${GT.clock(plan.end).t} 為止`), where, areaNote(a));
 }
 
 let green = ""; // 已經變綠色的那一天＋地點：推算來回跳一兩分鐘時，不要又變回白色
@@ -221,7 +222,7 @@ function placesScreen() {
     h("h2", {}, "國定假日的地點"),
     ...(fixedOf(place().a) ? [h("p", { class: "soft" }, cur && cur.fixed ? cur.fixed : "還沒選"),
       h("button", { class: "btn", onclick: () => go("fixed") }, "更改假日的地點")]
-      : [h("p", { class: "soft" }, `${place().a}的假日地點還沒整理好。國定假日${telText()}。`), official()]),
+      : [h("p", { class: "soft" }, `環保局沒有公布${place().a}的假日地點。國定假日${telText()}。`), official()]),
   ];
 }
 
@@ -322,14 +323,16 @@ function fixedScreen(msg) {
   const s = store.get("place", null), p = place().point;
   let l = (fixedOf(place().a) || []).map((f) => ({ f, d: p.x && f.x ? GT.dist(p.x, p.y, f.x, f.y) : null }));
   if (p.x) l.sort((a, b) => (a.d ?? 1e9) - (b.d ?? 1e9));
-  if (p.x && !fixedAll) l = l.slice(0, 4);
+  const noXY = l.filter((o) => o.d === null).length, some = p.x && l.length - noXY >= 4; // 算得出距離的不到 4 個就全部列出來
+  if (some && !fixedAll) l = l.slice(0, 4);
   return [
     msg !== "new" && backBtn("places"),
     h("h1", {}, "國定假日要去哪裡倒？"),
     h("p", { class: "soft" }, "元旦、春節這些日子車子不會到門口，只停在固定的地點。請選一個方便的。"),
     h("div", { class: "list" }, l.map((o) => h("button", { class: "item" + (o.f.n === s.fixed ? " on" : ""), onclick: () => { fixedAll = false; save({ ...s, fixed: o.f.n }); go("main"); } },
       h("span", { class: "t" }, o.f.n), h("span", { class: "s" }, `${GT.clockText(GT.toMin(o.f.s))} 到 ${GT.clock(GT.toMin(o.f.e)).t}${o.d !== null ? "　" + meters(o.d) : ""}`)))),
-    p.x && !fixedAll && h("button", { class: "btn", onclick: () => { fixedAll = true; render(); } }, "看全部地點"),
+    some && !fixedAll && noXY > 0 && h("p", { class: "soft" }, `另外有 ${noXY} 個地點算不出距離，也可能在您附近。`),
+    some && !fixedAll && h("button", { class: "btn", onclick: () => { fixedAll = true; render(); } }, "看全部地點"),
   ];
 }
 
