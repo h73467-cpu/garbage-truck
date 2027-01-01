@@ -64,10 +64,6 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
 a.btn { text-align: center; text-decoration: none; }
 .btn.main { color: #fff; }
 .btn.huge { min-height: 5rem; font-size: 1.6rem; }
-.steps { list-style: none; padding: 0; display: flex; flex-direction: column; gap: .8rem; }
-.step { margin: 0; }
-.step b { font-size: 1.2rem; }
-.pic svg { display: block; width: 100%; max-width: 22rem; margin-top: .3rem; }
 .qr { display: block; width: 100%; max-width: 22rem; margin: 0 auto; padding: .6rem; background: #fff; border-radius: 1rem; image-rendering: pixelated; }
 .url { overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 

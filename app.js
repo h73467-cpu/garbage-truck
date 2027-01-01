@@ -1,6 +1,6 @@
 // 垃圾車提醒：畫面。判斷邏輯在 core.js
 "use strict";
-const APP_VERSION = "2027-01-01.4"; // 發新版時和 sw.js 的 VERSION 一起改
+const APP_VERSION = "2027-01-01.5"; // 發新版時和 sw.js 的 VERSION 一起改
 const CARS_URL = "https://newdatacenter.taichung.gov.tw/api/v1/no-auth/resource.download?rid=c923ad20-2ec6-43b9-b3ab-54527e99f7bc";
 const $view = document.getElementById("view"), $bars = document.getElementById("bars");
 
@@ -397,27 +397,11 @@ const isIos = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === "MacIntel" 
 // iPhone 不放 manifest：這樣「加入主畫面」記住的是現在的網址，選好的地點（網址 # 後面）才帶得過去
 if (!isIos) document.head.append(h("link", { rel: "manifest", href: "manifest.json" }));
 
-// 步驟圖：自己畫的簡圖，標出要按哪裡
-function pic(label, body) {
-  const d = document.createElement("div"); d.className = "pic"; d.setAttribute("role", "img"); d.setAttribute("aria-label", label);
-  d.innerHTML = `<svg viewBox="0 0 300 84" aria-hidden="true">${body}</svg>`; return d; // body 都是下面寫死的圖，沒有外來文字
-}
-const RING = (x, y, w, t) => `<rect x="${x}" y="${y}" width="${w}" height="${t}" rx="12" fill="none" stroke="#e0531f" stroke-width="5"/>`;
-const PHONE = '<rect x="2" y="2" width="296" height="80" rx="12" fill="#fff" stroke="#cfd3c8" stroke-width="2"/>';
-const T = (x, y, t, more = "") => `<text x="${x}" y="${y}" font-size="20" font-weight="700" fill="#18251e" ${more}>${t}</text>`;
-const PICS = {
-  share: () => pic("分享按鈕：方框加向上箭頭", PHONE + '<g fill="none" stroke="#1769d1" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M141 36h-7v28h32V36h-7M150 52V18M141 26l9-9 9 9"/></g><g fill="none" stroke="#b9c0b6" stroke-width="4" stroke-linecap="round"><path d="M44 30 34 42l10 12M256 30l10 12-10 12"/></g>' + RING(118, 8, 64, 68)),
-  add: () => pic("選單裡的「加入主畫面」", PHONE + T(28, 49, "加入主畫面") + '<g fill="none" stroke="#18251e" stroke-width="3.5" stroke-linecap="round"><rect x="244" y="28" width="28" height="28" rx="7"/><path d="M258 35v14M251 42h14"/></g>' + RING(12, 14, 276, 56)),
-  ok: () => pic("右上角的「加入」", PHONE + T(20, 49, "取消", 'style="fill:#8a938c"') + T(150, 49, "垃圾車", 'text-anchor="middle"') + T(236, 49, "加入", 'style="fill:#1769d1"') + RING(224, 18, 64, 48)),
-  dots: () => pic("右上角的三個點", PHONE + '<rect x="18" y="26" width="220" height="32" rx="16" fill="#eceee8"/><g fill="#18251e"><circle cx="266" cy="30" r="4"/><circle cx="266" cy="42" r="4"/><circle cx="266" cy="54" r="4"/></g>' + RING(246, 12, 40, 60)),
-  add2: () => pic("選單裡的「加到主畫面」", PHONE + T(28, 49, "加到主畫面") + RING(12, 14, 276, 56)),
-};
-const step = (n, text, p) => h("li", { class: "step" }, h("b", {}, `${n}　${text}`), PICS[p]());
-const iosSteps = () => [h("ol", { class: "steps" }, step(1, "按這個「分享」", "share"), step(2, "往下滑，按「加入主畫面」", "add"), step(3, "按右上角的「加入」", "ok")),
-  h("p", { class: "soft" }, "找不到「分享」的話，先按畫面上的「⋯」。請用 Safari 打開這個網頁。")];
+// 步驟只用文字：畫成圖會被當成按鈕去按
+const iosSteps = () => [h("ol", {}, h("li", {}, "用 Safari 打開這個網頁"), h("li", {}, "按「分享」（方框加向上箭頭）"), h("li", {}, "往下滑，按「加入主畫面」"), h("li", {}, "右上角按「加入」"))];
 const androidSteps = () => (installEvent
   ? [h("button", { class: "btn main huge", onclick: () => { const e = installEvent; installEvent = null; e.prompt(); render(); } }, "立即安裝"), h("p", { class: "soft" }, "手機會再問一次，請按「安裝」。")]
-  : [h("ol", { class: "steps" }, step(1, "按右上角的三個點", "dots"), step(2, "按「加到主畫面」或「安裝」", "add2")), h("p", { class: "soft" }, "請用 Chrome 打開這個網頁。")]);
+  : [h("ol", {}, h("li", {}, "用 Chrome 打開這個網頁"), h("li", {}, "按右上角的三個點"), h("li", {}, "按「加到主畫面」或「安裝應用程式」"))]);
 function installBody() {
   if (installed) return [h("div", { class: "box" }, h("b", {}, "放好了"), h("p", {}, "以後從主畫面的「垃圾車」圖示打開。"))];
   if (inLine) return [h("p", {}, "現在是在 LINE 裡面，要先換到手機的瀏覽器才能放。"), h("a", { class: "btn main", href: shareUrl() }, "用瀏覽器打開")];
