@@ -1,6 +1,6 @@
 // 垃圾車提醒：畫面。判斷邏輯在 core.js
 "use strict";
-const APP_VERSION = "2026-12-29.4"; // 發新版時和 sw.js 的 VERSION 一起改
+const APP_VERSION = "2027-01-01.1"; // 發新版時和 sw.js 的 VERSION 一起改
 const CARS_URL = "https://newdatacenter.taichung.gov.tw/api/v1/no-auth/resource.download?rid=c923ad20-2ec6-43b9-b3ab-54527e99f7bc";
 const $view = document.getElementById("view"), $bars = document.getElementById("bars");
 
@@ -29,7 +29,10 @@ async function getJson(url, ms, c = new AbortController()) {
 }
 
 // ---------- 狀態 ----------
-let points = [], hol = null, built = "", byId = new Map(), known = new Set();
+let points = [], hol = null, built = "", byId = new Map(), known = new Set(); // points、byId：目前地點那一區的班表
+let areas = [];          // 29 區的目錄：名稱、檔名、清潔隊電話、範圍
+const packs = new Map(); // 已經下載的區 → { points, built, byId }
+const HOME = "西屯區";   // 第一版只有西屯區，當時存下的地點沒有寫區
 let screen = "main", hist = {}, carsAt = 0, carsOk = 0, carsFail = false;
 let polling = null, eager = true; // polling：正在抓的那一次；eager：剛打開，第一次抓不到就馬上再試一次
 let preview = null; // 試看：{ now, demo }
@@ -39,8 +42,29 @@ const now = () => (preview ? preview.now : Date.now());
 function place() { // 目前選的地點；班表更新後用代號重新找
   const s = store.get("place", null);
   if (!s) return null;
-  const p = byId.get(s.id) || points.find((q) => q.n === s.point.n) || s.point;
-  return { point: p, fixed: hol.fixed.find((f) => f.n === s.fixed) || null };
+  const a = s.a || HOME, p = byId.get(s.id) || points.find((q) => q.n === s.point.n) || s.point;
+  return { a, point: p, fixed: (fixedOf(a) || []).find((f) => f.n === s.fixed) || null };
+}
+// 假日定點表：核對好一區才放一區，還沒有的回傳 null
+const fixedOf = (a) => (a === HOME ? hol.fixed : (hol.areas && hol.areas[a]) || null);
+const areaOf = (a) => areas.find((x) => x.a === a) || { a, tel: "" };
+async function getArea(a, again) { // 下載一區的班表；下載過就不再抓，除非要重新整理
+  if (!packs.has(a) || again) {
+    const x = await getJson(`data/${areaOf(a).f}.json`, 20000);
+    for (const p of x.points) p.a = a;
+    packs.set(a, { ...x, byId: new Map(x.points.map((p) => [p.id, p])) });
+  }
+  return packs.get(a);
+}
+function useArea() { // 主畫面改用目前地點那一區；還沒下載完時，先用手機裡存的那一個地點
+  const s = store.get("place", null), k = s && packs.get(s.a || HOME);
+  points = k ? k.points : []; byId = k ? k.byId : new Map(); built = k ? k.built : "";
+}
+async function syncArea() {
+  useArea();
+  const s = store.get("place", null); if (!s || packs.has(s.a || HOME)) return;
+  try { await getArea(s.a || HOME); } catch { return; } // 沒網路：照手機裡存的時間顯示
+  useArea(); if (screen === "main" || screen === "places") render();
 }
 
 // ---------- 主畫面 ----------
@@ -82,7 +106,12 @@ function goHero(plan, r) {
     : r.s === "lost" ? h("div", { class: "state" }, "查不到車子位置，請照班表時間下樓") : null;
   return hero(shift ? "warn" : "", h("div", { class: "say" }, shift ? `今天${plan.name}，改時間` : "今天有收垃圾"), ...timeBlock(plan.min), where, line || recycle, plan.note && h("div", { class: "state" }, plan.note));
 }
+// 和平區不在環保局的定點表裡，不知道假日收不收；其他區是還沒核對完
+const noFixed = (a) => (a === "和平區" ? "收運可能不一樣" : "改時間、改地點");
+const official = () => h("a", { href: hol.src, target: "_blank", rel: "noopener" }, "看環保局公告");
 function fixedHero(plan, r) {
+  const a = place().a;
+  if (plan.min === undefined && !fixedOf(a)) return hero("warn", h("div", { class: "say" }, `今天${plan.name}`), h("div", { class: "say" }, noFixed(a)), h("div", { class: "state" }, telText()), official());
   if (plan.min === undefined) return hero("warn", h("div", { class: "say" }, `今天${plan.name}，改地點收`), h("button", { class: "btn main", onclick: () => go("fixed") }, "選假日的地點"));
   const range = h("div", { class: "state" }, `${GT.clock(plan.min).t} 到 ${GT.clock(plan.end).t}`), where = h("div", { class: "where" }, plan.where);
   if (r.s === "over") return hero("off", h("div", { class: "say" }, "今天已經收過了"), h("div", { class: "state" }, `${plan.name}：${planText(plan)}`), where);
@@ -125,7 +154,8 @@ function laterBox(pl, key) { // 錯過時：附近今天還有哪裡會來
 function tomorrowBox(pl, key) {
   const k = GT.addDays(key, 1), d = GT.dayPlan(k, pl, hol);
   if (d.name) {
-    const text = d.kind === "fixed" ? [h("b", {}, `明天${d.name}，改時間、改地點`), h("p", {}, planText(d)), h("p", {}, d.where)]
+    const text = d.kind === "fixed" && !fixedOf(pl.a) ? [h("b", {}, `明天${d.name}，${noFixed(pl.a)}`), h("p", {}, telText()), official()]
+      : d.kind === "fixed" ? [h("b", {}, `明天${d.name}，改時間、改地點`), h("p", {}, planText(d)), h("p", {}, d.where)]
       : d.kind === "stop" ? [h("b", {}, `明天${d.name}不收垃圾`), h("p", {}, "今天記得倒")]
       : d.kind === "shift" ? [h("b", {}, `明天${d.name}，時間不一樣`), h("p", {}, planText(d)), h("p", {}, d.where), d.note]
       : d.kind === "unknown" ? [h("b", {}, `明天${d.name}`), h("p", {}, "收不收還沒公布，今天有收的話請先倒"), h("p", {}, telText())] : null;
@@ -134,9 +164,10 @@ function tomorrowBox(pl, key) {
   const n = GT.nextPlan(key, pl, hol);
   if (!n) return null;
   const when = n.key === k ? "明天有收，" : (d.kind === "rest" ? `明天不收，下次 ${GT.wdText(n.key)}` : `下次 ${GT.wdText(n.key)}`);
-  return h("p", { class: "soft" }, n.kind === "unknown" ? `${when}（${n.name}）還沒公布` : `${when}${n.name ? "（" + n.name + "）" : ""} ${GT.clockText(n.min ?? 0)}`.replace(/ 早上 0:00$/, " 改在固定地點收"));
+  if (n.kind === "fixed" && n.min === undefined) return h("p", { class: "soft" }, `${when}（${n.name}）${noFixed(pl.a)}`);
+  return h("p", { class: "soft" }, n.kind === "unknown" ? `${when}（${n.name}）還沒公布` : `${when}${n.name ? "（" + n.name + "）" : ""} ${GT.clockText(n.min)}`);
 }
-const telText = () => `可打 1999 或西屯區清潔隊 ${hol.tel} 詢問`;
+const telText = () => { const a = place().a, t = areaOf(a).tel.replace("-", "\u2011"); /* 不斷行的連字號 */ return t ? `可打 1999 或${a}清潔隊 ${t} 詢問` : "可打 1999 詢問"; };
 
 function mainScreen() {
   const pl = place(), { key, plan, r } = current(pl), sp = hol.spring;
@@ -170,9 +201,9 @@ const backBtn = (to) => h("button", { class: "back", onclick: () => go(to) }, "�
 function startScreen() {
   return [
     h("h1", {}, "您平常在哪裡倒垃圾？"),
-    h("p", { class: "soft" }, "選一次就好，之後打開就看到幾點、在哪裡。目前只有臺中市西屯區。"),
+    h("p", { class: "soft" }, "選一次就好，之後打開就看到幾點、在哪裡。臺中市 29 區都可以找。"),
     h("button", { class: "btn main", onclick: locate }, "找我附近的收運點"),
-    h("button", { class: "btn", onclick: () => go("roads") }, "用路名找"),
+    h("button", { class: "btn", onclick: openRoads }, "用路名找"),
     h("p", { class: "soft small" }, "只在您按下「找我附近」時定位一次。位置只在手機裡計算，不會傳出去，也不會存起來。"),
     !standalone() && h("div", { class: "box" }, h("p", {}, "想放在手機主畫面嗎？請先加到主畫面，再從主畫面打開來選地點。"), h("button", { class: "back", onclick: () => go("install") }, "看怎麼加 ›")),
   ];
@@ -182,53 +213,82 @@ function placesScreen() {
   return [
     backBtn("main"), h("h1", {}, "換地點"),
     h("p", { class: "soft" }, "用過的地點會留在這裡，按一下就換過去。"),
-    h("div", { class: "list" }, list.map((s) => h("button", { class: "item" + (cur && s.id === cur.id ? " on" : ""), onclick: () => { store.set("place", s); go("main"); } },
-      h("span", { class: "t" }, s.point.n), h("span", { class: "s" }, `${usual(byId.get(s.id) || s.point)}${cur && s.id === cur.id ? "　現在用這個" : ""}`)))),
+    h("div", { class: "list" }, list.map((s) => h("button", { class: "item" + (cur && s.id === cur.id ? " on" : ""), onclick: () => { store.set("place", s); resetCars(); go("main"); syncArea(); } },
+      h("span", { class: "t" }, s.point.n), h("span", { class: "s" }, `${s.a || HOME}　${usual(byId.get(s.id) || s.point)}${cur && s.id === cur.id ? "　現在用這個" : ""}`)))),
     h("h2", {}, "找新的地點"),
     h("button", { class: "btn main", onclick: locate }, "找我附近的收運點"),
-    h("button", { class: "btn", onclick: () => go("roads") }, "用路名找"),
+    h("button", { class: "btn", onclick: openRoads }, "用路名找"),
     h("h2", {}, "國定假日的地點"),
-    h("p", { class: "soft" }, cur && cur.fixed ? cur.fixed : "還沒選"),
-    h("button", { class: "btn", onclick: () => go("fixed") }, "更改假日的地點"),
+    ...(fixedOf(place().a) ? [h("p", { class: "soft" }, cur && cur.fixed ? cur.fixed : "還沒選"),
+      h("button", { class: "btn", onclick: () => go("fixed") }, "更改假日的地點")]
+      : [h("p", { class: "soft" }, `${place().a}的假日地點還沒整理好。國定假日${telText()}。`), official()]),
   ];
 }
 
 function locate() {
-  if (!navigator.geolocation) return go("roads", "這支手機不能定位，請用路名找。");
+  if (!navigator.geolocation) return openRoads("這支手機不能定位，請用路名找。");
   go("locating");
   navigator.geolocation.getCurrentPosition(
-    (g) => { if (screen !== "locating") return; here = { x: g.coords.longitude, y: g.coords.latitude, acc: g.coords.accuracy }; go("nearby"); },
-    (e) => { if (screen !== "locating") return; go("roads", e.code === 1 ? "沒有允許定位，請用路名找。" : "現在定位不到，請用路名找，或到門口、窗邊再試一次。"); },
+    (g) => { if (screen !== "locating") return; here = { x: g.coords.longitude, y: g.coords.latitude, acc: g.coords.accuracy }; loadNear(); },
+    (e) => { if (screen !== "locating") return; openRoads(e.code === 1 ? "沒有允許定位，請用路名找。" : "現在定位不到，請用路名找，或到門口、窗邊再試一次。"); },
     { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
 }
 function locatingScreen() {
-  return [h("h1", { class: "busy" }, "正在找您附近的收運點…"), h("progress", {}), h("p", {}, "手機如果問「要不要允許定位」，請按「允許」。"), h("button", { class: "btn", onclick: () => go("roads") }, "不等了，用路名找")];
+  return [h("h1", { class: "busy" }, "正在找您附近的收運點…"), h("progress", {}), h("p", {}, "手機如果問「要不要允許定位」，請按「允許」。"), h("button", { class: "btn", onclick: openRoads }, "不等了，用路名找")];
+}
+let nearby = []; // 附近幾區的收運點，由近到遠
+async function loadNear() { // 只下載範圍在 1.5 公里內的區；住在兩區交界也找得到隔壁區的點
+  const mx = 1500 / 101500, my = 1500 / 110800;
+  const l = areas.filter((a) => a.box && here.x > a.box[0] - mx && here.x < a.box[2] + mx && here.y > a.box[1] - my && here.y < a.box[3] + my);
+  try { await Promise.all(l.map((a) => getArea(a.a))); } catch { if (screen === "locating") openRoads("現在連不上網路，讀不到附近的收運點。請用路名找，或等一下再試。"); return; }
+  if (screen !== "locating") return;
+  nearby = l.flatMap((a) => packs.get(a.a).points).filter((p) => p.x).map((p) => ({ p, d: GT.dist(here.x, here.y, p.x, p.y) })).sort((a, b) => a.d - b.d);
+  if (nearby.length && nearby[0].d < 1500) roadArea = nearby[0].p.a; // 等一下改用路名找時，直接帶出這一區
+  go("nearby");
 }
 let nearMore = false;
 function nearbyScreen() {
-  const all = points.filter((p) => p.x).map((p) => ({ p, d: GT.dist(here.x, here.y, p.x, p.y) })).sort((a, b) => a.d - b.d);
+  const all = nearby, mixed = new Set(all.slice(0, 60).map((o) => o.p.a)).size > 1; // 附近有兩區以上時寫出區名
   const back = backBtn(store.get("place", null) ? "places" : "start");
-  if (all[0].d > 1500) return [back, h("h1", {}, "附近沒有收運點"), h("p", {}, `最近的在 ${meters(all[0].d).replace("約 ", "約 ")}外。目前只有臺中市西屯區，其他地方請用路名找西屯區的地點。`), h("button", { class: "btn main", onclick: () => go("roads") }, "用路名找")];
+  if (!all.length || all[0].d > 1500) return [back, h("h1", {}, "附近沒有收運點"), h("p", {}, "1.5 公里內找不到。目前只有臺中市；人在臺中的話，請用路名找。"), h("button", { class: "btn main", onclick: openRoads }, "用路名找")];
   const used = {}, l = nearMore ? all.slice(0, 60) : all.filter((o) => { // 同一條路、同一時段最多先列 3 個，才看得到不同時段
     const k = roadOf(o.p.n) + (GT.toMin(o.p.t.find(Boolean)) < 1050 ? "a" : "b"); return (used[k] = (used[k] || 0) + 1) <= 3;
   }).slice(0, 10);
   return [
     back, h("h1", {}, "請選您平常去的那一個"),
     here.acc > 150 && h("div", { class: "box warn" }, h("b", {}, "位置不太準"), h("p", {}, `可能差到 ${Math.round(here.acc)} 公尺。清單裡沒有的話，請用路名找，或到門口、窗邊再試一次。`)),
-    h("div", { class: "list" }, l.map((o) => pointItem(o.p, meters(o.d)))),
+    h("div", { class: "list" }, l.map((o) => pointItem(o.p, (mixed ? o.p.a + "　" : "") + meters(o.d)))),
     !nearMore && h("button", { class: "btn", onclick: () => { nearMore = true; render(); } }, "顯示更多"),
-    h("button", { class: "btn", onclick: () => go("roads") }, "都不是，用路名找"),
+    h("button", { class: "btn", onclick: openRoads }, "都不是，用路名找"),
   ];
 }
 
 const roadOf = (n) => { const s = n.replace(/[（(].*?[)）]/g, ""); const m = s.match(/^(.*?(?:路|街|大道)(?:[一二三四五六七八九十\d]段)?)/) || s.match(/^(.*?巷)/); return m ? m[1] : s; };
 let roadPick = "", roadQ = "";
+let roadArea = ""; // 用路名找的區：定位過就用附近那一區，不然用上次找的或目前地點的區；都沒有才請使用者選
+async function openRoads(msg) {
+  const s = store.get("place", null); msg = typeof msg === "string" ? msg : undefined; // 當按鈕用時傳進來的是事件
+  roadPick = ""; roadQ = "";
+  if (!roadArea) roadArea = s ? s.a || HOME : "";
+  if (!roadArea) return go("areas", msg);
+  const a = roadArea; go("roads", msg);
+  if (packs.has(a)) return;
+  try { await getArea(a); } catch { if (screen === "roads" && roadArea === a) { roadArea = ""; go("areas", `現在讀不到${a}的資料，請確認有連上網路，再選一次。`); } return; }
+  if (screen === "roads" && roadArea === a) render();
+}
+function areasScreen(msg) {
+  return [backBtn(store.get("place", null) ? "places" : "start"), msg && h("div", { class: "box warn" }, msg), h("h1", {}, "請選哪一區"),
+    h("div", { class: "grid" }, areas.map((x) => h("button", { class: "btn" + (x.a === roadArea ? " main" : ""), onclick: () => { roadArea = x.a; openRoads(); } }, x.a)))];
+}
 function roadsScreen(msg) {
+  const pack = packs.get(roadArea), points = pack ? pack.points : [];
   const back = () => { if (roadPick) { roadPick = ""; render(); } else go(store.get("place", null) ? "places" : "start"); };
   const head = h("button", { class: "back", onclick: back }, "‹ 回上一頁");
   const num = (s) => (s.match(/\d+/g) || []).map(Number);
   const cmp = (a, b) => { const x = num(a.n), y = num(b.n); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? -1) !== (y[i] ?? -1)) return (x[i] ?? -1) - (y[i] ?? -1); return 0; };
   if (roadPick) return [head, h("h1", {}, roadPick), h("p", { class: "soft" }, "請選您平常去的那一個"), h("div", { class: "list" }, points.filter((p) => roadOf(p.n) === roadPick).sort(cmp).map((p) => pointItem(p)))];
+  const top = [head, msg && h("div", { class: "box warn" }, msg), h("h1", {}, roadArea), h("button", { class: "btn", onclick: () => go("areas") }, "換一區")];
+  if (!pack) return [...top, h("p", { class: "busy" }, "讀取中，請稍等…")];
   const cnt = {}; for (const p of points) { const r = roadOf(p.n); cnt[r] = (cnt[r] || 0) + 1; }
   const names = Object.keys(cnt).sort((a, b) => a.localeCompare(b, "zh-Hant-TW")), box = h("div", { class: "list" });
   const fill = () => {
@@ -237,20 +297,22 @@ function roadsScreen(msg) {
     // 打到門牌（例：福星路12）就直接列出符合的點
     const hit = q.length > 2 && /\d/.test(q) ? points.filter((p) => p.n.includes(q)).sort(cmp).slice(0, 30) : [];
     box.replaceChildren(...hit.map((p) => pointItem(p)), ...l.map((n) => h("button", { class: "item", onclick: () => { roadPick = n; render(); } }, h("span", { class: "t" }, n), h("span", { class: "s" }, `${cnt[n]} 個收運點`))));
-    if (!box.children.length) box.append(h("p", {}, "找不到這條路。目前只有西屯區，請換個字再試。"));
+    if (!box.children.length) box.append(h("p", {}, `${roadArea}找不到這條路。請換個字，或按上面的「換一區」。`));
   };
-  const input = h("input", { type: "search", placeholder: "打一兩個字，例如：福星", "aria-label": "路名", value: roadQ, oninput: (e) => { roadQ = e.target.value; fill(); } });
+  const input = h("input", { type: "search", placeholder: "打路名的一兩個字", "aria-label": "路名", value: roadQ, oninput: (e) => { roadQ = e.target.value; fill(); } });
   fill();
-  return [head, msg && h("div", { class: "box warn" }, msg), h("h1", {}, "用路名找"), input, box];
+  return [...top, input, box];
 }
 
 function choose(p) {
-  const near = p.x ? hol.fixed.filter((f) => f.x).map((f) => ({ f, d: GT.dist(p.x, p.y, f.x, f.y) })).sort((a, b) => a.d - b.d)[0] : null;
+  const a = p.a, list = fixedOf(a), { a: _, ...point } = p;
+  const near = p.x && list ? list.filter((f) => f.x).map((f) => ({ f, d: GT.dist(p.x, p.y, f.x, f.y) })).sort((a, b) => a.d - b.d)[0] : null;
   const old = store.get("recent", []).find((s) => s.id === p.id);
-  save({ id: p.id, point: p, fixed: old ? old.fixed : near ? near.f.n : "" });
-  hist = {}; carsAt = carsOk = 0; roadPick = ""; roadQ = "";
-  go(old ? "main" : "fixed", "new");
+  save({ id: p.id, a, point, fixed: (old && old.fixed) || (near ? near.f.n : "") });
+  resetCars(); roadPick = ""; roadQ = ""; useArea();
+  go(old || !list ? "main" : "fixed", "new");
 }
+function resetCars() { hist = {}; carsAt = carsOk = 0; }
 function save(s) {
   store.set("place", s);
   store.set("recent", [s, ...store.get("recent", []).filter((o) => o.id !== s.id)].slice(0, 6));
@@ -258,7 +320,7 @@ function save(s) {
 let fixedAll = false;
 function fixedScreen(msg) {
   const s = store.get("place", null), p = place().point;
-  let l = hol.fixed.map((f) => ({ f, d: p.x && f.x ? GT.dist(p.x, p.y, f.x, f.y) : null }));
+  let l = (fixedOf(place().a) || []).map((f) => ({ f, d: p.x && f.x ? GT.dist(p.x, p.y, f.x, f.y) : null }));
   if (p.x) l.sort((a, b) => (a.d ?? 1e9) - (b.d ?? 1e9));
   if (p.x && !fixedAll) l = l.slice(0, 4);
   return [
@@ -308,12 +370,12 @@ function settingsScreen() {
     see("還有 5 分鐘", () => ({ now: demoNow(), demo: "near", more: 5 })),
     see("車子應該到了", () => ({ now: demoNow(), demo: "due", more: -2 })),
     see("車子過了", () => ({ now: demoNow(), demo: "passed" })),
-    see("元旦前一天", () => ({ now: at("2026-12-31", "10:00") })),
+    see("國定假日前一天", () => ({ now: at("2027-04-04", "10:00") })),
     see("2月1日，開始提醒春節", () => ({ now: at("2027-02-01", "10:00") })),
     see("大年初一早上", () => ({ now: ms("2027-02-06") })),
-    h("label", {}, "或自己選日期", h("input", { type: "date", min: "2026-12-29", max: "2027-12-31", onchange: (e) => { if (/^\d{4}-\d\d-\d\d$/.test(e.target.value)) { preview = { now: at(e.target.value, "10:00") }; go("main"); } } })),
+    h("label", {}, "或自己選日期", h("input", { type: "date", min: "2027-01-01", max: "2027-12-31", onchange: (e) => { if (/^\d{4}-\d\d-\d\d$/.test(e.target.value)) { preview = { now: at(e.target.value, "10:00") }; go("main"); } } })),
     h("h2", {}, "關於"),
-    h("p", { class: "soft small" }, `版本 ${APP_VERSION}，班表日期 ${built}，假日資料查核 ${hol.checked}。`),
+    h("p", { class: "soft small" }, `版本 ${APP_VERSION}，${place().a}班表日期 ${built || "讀取中"}，假日資料查核 ${hol.checked}。`),
     h("p", { class: "soft small" }, "資料來源：臺中市政府開放資料、臺中市政府環境保護局公告；收運點位置參考 © OpenStreetMap 貢獻者。本網頁不是官方服務，實際收運以環保局公告為準。車子位置每 5 分鐘才更新一次。"),
     h("p", { class: "foot" }, "© 2026 F.Y.M Garbage Truck Reminder.", h("br"), "All rights reserved.", h("br"), "Concept, system architecture, workflow design, feature planning, and product design by F.Y.M.", h("br"), "Software implementation developed with AI-assisted programming using Claude."),
   ];
@@ -330,7 +392,7 @@ function installScreen() {
 }
 
 // ---------- 切換與重畫 ----------
-const SCREENS = { main: mainScreen, start: startScreen, places: placesScreen, locating: locatingScreen, nearby: nearbyScreen, roads: roadsScreen, fixed: fixedScreen, spring: springScreen, settings: settingsScreen, install: installScreen };
+const SCREENS = { main: mainScreen, start: startScreen, places: placesScreen, locating: locatingScreen, nearby: nearbyScreen, areas: areasScreen, roads: roadsScreen, fixed: fixedScreen, spring: springScreen, settings: settingsScreen, install: installScreen };
 let arg;
 function go(s, a) { if (s === "nearby") nearMore = false; screen = s; arg = a; render(); scrollTo(0, 0); poll(); }
 function render() {
@@ -370,8 +432,9 @@ async function poll() {
   polling = null; carsAt = Date.now();
   if (rows) {
     GT.merge(hist, rows, Date.now()); carsFail = false; carsOk = Date.now();
-    const p = place().point, keep = {}; // 只留附近的車，重新打開時還知道車子剛才在哪
-    for (const [c, a] of Object.entries(hist)) { const o = a[a.length - 1]; if (c === p.c || !p.x || GT.dist(o.x, o.y, p.x, p.y) < 3000) keep[c] = a; }
+    const pl = place(), p = pl.point, b = areaOf(pl.a).box, keep = {}; // 只留附近的車，重新打開時還知道車子剛才在哪
+    const isNear = (o) => (p.x ? GT.dist(o.x, o.y, p.x, p.y) < 3000 : !!b && o.x > b[0] && o.x < b[2] && o.y > b[1] && o.y < b[3]); // 別區有同名的路，太遠的不留
+    for (const [c, a] of Object.entries(hist)) if (c === p.c || isNear(a[a.length - 1])) keep[c] = a;
     hist = keep; store.set("hist", hist);
   } else if (eager) { carsAt = 0; setTimeout(poll, 3000); } // 手機剛醒來網路常慢一點，先不說連不上
   else carsFail = true;
@@ -403,9 +466,11 @@ addEventListener("pageshow", (e) => { if (e.persisted) comeBack(); });
 // ---------- 啟動 ----------
 let dataAt = 0;
 async function loadData() {
-  const [x, hd] = await Promise.all([getJson("data/xitun.json", 20000), getJson("data/holidays.json", 20000)]);
-  points = x.points; built = x.built; hol = hd; dataAt = Date.now();
-  byId = new Map(points.map((p) => [p.id, p])); known = new Set(points.map((p) => p.c));
+  const [d, hd] = await Promise.all([getJson("data/areas.json", 20000), getJson("data/holidays.json", 20000)]);
+  areas = d.areas; known = new Set(d.cars); hol = hd; dataAt = Date.now();
+  const s = store.get("place", null);
+  if (s) await getArea(s.a || HOME, true).catch(() => {}); // 讀不到就繼續用上次的
+  useArea();
 }
 async function start() {
   applyBig();

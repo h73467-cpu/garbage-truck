@@ -23,13 +23,17 @@ for ($i = 1; $i -le $Tries; $i++) {
     $g = '-C', $Dir
     [void](Invoke-Step '讀取 GitHub 失敗' $Git ($g + 'fetch', '-q', 'origin', 'main'))
     [void](Invoke-Step '同步失敗' $Git ($g + 'reset', '-q', '--hard', 'origin/main'))
-    Write-Log (Invoke-Step '整理班表失敗' $Node @((Join-Path $Dir 'scripts/build-data.js')))
-    if (Invoke-Step '比對失敗' $Git ($g + 'status', '--porcelain', '--', 'data/xitun.json')) {
-      [void](Invoke-Step '存檔失敗' $Git ($g + 'commit', '-q', '-m', "自動更新班表 $(Get-Date -Format 'yyyy-MM-dd')", '--', 'data/xitun.json'))
+    $built = Invoke-Step '整理班表失敗' $Node @((Join-Path $Dir 'scripts/build-data.js'))
+    Write-Log $built
+    if (Invoke-Step '比對失敗' $Git ($g + 'status', '--porcelain', '--', 'data')) {
+      [void](Invoke-Step '存檔失敗' $Git ($g + 'commit', '-q', '-m', "自動更新班表 $(Get-Date -Format 'yyyy-MM-dd')", '--', 'data'))
       [void](Invoke-Step '上傳失敗' $Git ($g + 'push', '-q', 'origin', 'HEAD:main'))
       Write-Log '已上傳新班表'
     }
     Write-Log '完成'
+    if (-not $Quiet -and $built -match '這幾區不更新') {
+      [void](New-Object -ComObject WScript.Shell).Popup("有幾區的班表變動太大，先不更新，網頁繼續用上次的。`n`n$built`n`n記錄：$log", 600, '垃圾車班表', 48)
+    }
     exit 0
   } catch {
     $err = "$_"

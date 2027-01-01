@@ -48,6 +48,7 @@ a { color: var(--green); }
 .box { border-radius: 1rem; background: var(--card); border: 2px solid var(--line); padding: .8rem 1rem; }
 .box.warn { background: var(--amber-bg); border-color: #d99a1c; color: var(--amber); }
 .box b { font-size: 1.15rem; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
 .row { display: flex; gap: .7rem; }
 .row > * { flex: 1; padding-left: .3rem; padding-right: .3rem; min-width: 0; white-space: nowrap; font-size: min(1.15rem, 5.4vw); }
 
